@@ -1,0 +1,90 @@
+{
+  "name": "SSL证书到期监控",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "days", "daysInterval": 1 }]
+        }
+      },
+      "name": "每天检查",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "// 🔧 配置：在这里添加你要监控的域名\nconst domains = [\n  'example.com',\n  'api.example.com',\n  'www.example.com'\n];\n\nreturn domains.map(domain => ({ json: { domain } }));"
+      },
+      "name": "域名列表",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改 domains 数组为你要监控的域名"
+    },
+    {
+      "parameters": {
+        "command": "echo | openssl s_client -servername {{ $json.domain }} -connect {{ $json.domain }}:443 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null || echo 'ERROR: cannot connect'"
+      },
+      "name": "检查证书",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [440, 0],
+      "notes": "配置：修改 SSH 连接信息"
+    },
+    {
+      "parameters": {
+        "functionCode": "const output = items[0].json.stdout;\nconst domain = items[0].json.domain || 'unknown';\n\nif (output.includes('ERROR') || output.includes('cannot connect')) {\n  return [{ json: { domain, status: 'error', message: '无法连接或获取证书信息', daysLeft: -1 } }];\n}\n\nconst dateMatch = output.match(/notAfter=(.+)/);\nif (!dateMatch) {\n  return [{ json: { domain, status: 'error', message: '无法解析证书日期', daysLeft: -1 } }];\n}\n\nconst expiryDate = new Date(dateMatch[1]);\nconst now = new Date();\nconst daysLeft = Math.floor((expiryDate - now) / (1000 * 60 * 60 * 24));\n\nlet status = 'ok';\nif (daysLeft <= 0) status = 'expired';\nelse if (daysLeft <= 7) status = 'critical';\nelse if (daysLeft <= 30) status = 'warning';\n\nreturn [{ json: { domain, status, daysLeft, expiryDate: dateMatch[1] } }];"
+      },
+      "name": "解析结果",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [{ "value1": "={{ $json.status }}", "operation": "notEqual", "value2": "ok" }]
+        }
+      },
+      "name": "需要告警？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "text",
+          "text": {
+            "content": "🔒 SSL 证书告警\n域名: {{ $json.domain }}\n状态: {{ $json.status }}\n剩余天数: {{ $json.daysLeft }}天\n到期时间: {{ $json.expiryDate }}"
+          }
+        }
+      },
+      "name": "发送告警",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1100, -100]
+    }
+  ],
+  "connections": {
+    "每天检查": { "main": [[{ "node": "域名列表", "type": "main", "index": 0 }]] },
+    "域名列表": { "main": [[{ "node": "检查证书", "type": "main", "index": 0 }]] },
+    "检查证书": { "main": [[{ "node": "解析结果", "type": "main", "index": 0 }]] },
+    "解析结果": { "main": [[{ "node": "需要告警？", "type": "main", "index": 0 }]] },
+    "需要告警？": {
+      "main": [
+        [{ "node": "发送告警", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每天检查指定域名的 SSL 证书有效期，30天内到期时发送告警通知。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}

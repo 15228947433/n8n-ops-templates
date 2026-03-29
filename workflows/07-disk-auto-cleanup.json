@@ -1,0 +1,78 @@
+{
+  "name": "磁盘空间自动清理",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "days", "daysInterval": 1 }]
+        }
+      },
+      "name": "每天检查",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "df -h / | tail -1 | awk '{print $5}' | tr -d '%'"
+      },
+      "name": "获取磁盘使用率",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [{ "value1": "={{ parseInt($json.stdout) }}", "operation": "larger", "value2": 80 }]
+        }
+      },
+      "name": "超过80%？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "command": "echo '===清理前===' && df -h / && echo '===清理日志===' && find /var/log -name '*.gz' -mtime +30 -delete 2>/dev/null; find /var/log -name '*.old' -mtime +30 -delete 2>/dev/null && echo '===清理临时文件===' && find /tmp -type f -mtime +7 -delete 2>/dev/null && echo '===清理Docker===' && docker system prune -f 2>/dev/null || true && echo '===清理后===' && df -h /"
+      },
+      "name": "执行清理",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [660, -100]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "text",
+          "text": {
+            "content": "🧹 磁盘自动清理完成\n服务器磁盘使用率超过 80%，已自动清理：\n- 30天前的压缩日志\n- 7天前的临时文件\n- Docker 无用镜像\n\n详情：\n{{ $json.stdout }}"
+          }
+        }
+      },
+      "name": "通知清理结果",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [880, -100]
+    }
+  ],
+  "connections": {
+    "每天检查": { "main": [[{ "node": "获取磁盘使用率", "type": "main", "index": 0 }]] },
+    "获取磁盘使用率": { "main": [[{ "node": "超过80%？", "type": "main", "index": 0 }]] },
+    "超过80%？": {
+      "main": [
+        [{ "node": "执行清理", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "执行清理": { "main": [[{ "node": "通知清理结果", "type": "main", "index": 0 }]] }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每天检查磁盘使用率，超过80%自动清理旧日志、临时文件和Docker无用镜像，并发送通知。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "name": "服务宕机告警",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+        }
+      },
+      "name": "每5分钟检查",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "// 🔧 配置：添加你要监控的服务\nconst services = [\n  { name: '官网', url: 'https://www.example.com', method: 'GET', timeout: 10000 },\n  { name: 'API接口', url: 'https://api.example.com/health', method: 'GET', timeout: 5000 },\n  { name: '管理后台', url: 'https://admin.example.com', method: 'GET', timeout: 10000 }\n];\n\nreturn services.map(s => ({ json: s }));"
+      },
+      "name": "服务列表",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改 services 数组为你要监控的服务"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "method": "={{ $json.method }}",
+        "options": {
+          "timeout": "={{ $json.timeout }}",
+          "fullResponse": true
+        }
+      },
+      "name": "检测服务",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [440, 0],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "functionCode": "const service = items[0].json;\nconst statusCode = service.statusCode || 0;\nconst isUp = statusCode >= 200 && statusCode < 400;\n\nreturn [{\n  json: {\n    name: service.name || 'unknown',\n    url: service.url || 'unknown',\n    statusCode,\n    status: isUp ? 'up' : 'down',\n    responseTime: service.responseTime || 0,\n    checkedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "解析状态",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [{ "value1": "={{ $json.status }}", "operation": "notEqual", "value2": "up" }]
+        }
+      },
+      "name": "服务挂了？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "text",
+          "text": {
+            "content": "🚨 服务宕机告警！\n服务: {{ $json.name }}\n地址: {{ $json.url }}\n状态码: {{ $json.statusCode }}\n检测时间: {{ $json.checkedAt }}"
+          }
+        }
+      },
+      "name": "发送告警",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1100, -100]
+    }
+  ],
+  "connections": {
+    "每5分钟检查": { "main": [[{ "node": "服务列表", "type": "main", "index": 0 }]] },
+    "服务列表": { "main": [[{ "node": "检测服务", "type": "main", "index": 0 }]] },
+    "检测服务": { "main": [[{ "node": "解析状态", "type": "main", "index": 0 }]] },
+    "解析状态": { "main": [[{ "node": "服务挂了？", "type": "main", "index": 0 }]] },
+    "服务挂了？": {
+      "main": [
+        [{ "node": "发送告警", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每5分钟检测服务HTTP状态，宕机时立即通过 webhook 告警。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "name": "服务器健康巡检",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "hours", "hoursInterval": 1 }]
+        }
+      },
+      "name": "定时触发",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "echo '===CPU===' && top -bn1 | head -5 && echo '===MEMORY===' && free -h && echo '===DISK===' && df -h / /data 2>/dev/null || df -h / && echo '===LOAD===' && uptime"
+      },
+      "name": "执行巡检命令",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改为你的服务器 SSH 连接信息"
+    },
+    {
+      "parameters": {
+        "functionCode": "const output = items[0].json.stdout;\n\n// 解析 CPU\nconst cpuMatch = output.match(/Cpu\\(s\\):\\s+([\\d.]+)%us/);\nconst cpuUsage = cpuMatch ? parseFloat(cpuMatch[1]) : 0;\n\n// 解析内存\nconst memMatch = output.match(/Mem:\\s+(\\S+)\\s+(\\S+)/);\nconst memUsed = memMatch ? memMatch[1] : 'unknown';\nconst memTotal = memMatch ? memMatch[2] : 'unknown';\n\n// 解析磁盘\nconst diskLines = output.match(/\\/dev\\/.+/g) || [];\nconst disks = diskLines.map(line => {\n  const parts = line.split(/\\s+/);\n  return { mount: parts[5], usage: parts[4] };\n});\n\n// 解析负载\nconst loadMatch = output.match(/load average:\\s+([\\d.]+),/);\nconst load = loadMatch ? parseFloat(loadMatch[1]) : 0;\n\n// 判断状态\nconst alerts = [];\nif (cpuUsage > 80) alerts.push(`⚠️ CPU 使用率过高: ${cpuUsage}%`);\nif (load > 4) alerts.push(`⚠️ 系统负载过高: ${load}`);\ndisks.forEach(d => {\n  const usage = parseInt(d.usage);\n  if (usage > 85) alerts.push(`⚠️ 磁盘 ${d.mount} 使用率: ${d.usage}`);\n});\n\nreturn [{\n  json: {\n    cpuUsage,\n    memUsed,\n    memTotal,\n    disks,\n    load,\n    status: alerts.length > 0 ? 'warning' : 'healthy',\n    alerts,\n    checkedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "解析数据",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [{ "value1": "={{ $json.status === 'warning' }}", "value2": true }]
+        }
+      },
+      "name": "是否异常？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "markdown",
+          "markdown": {
+            "content": "## 🚨 服务器巡检告警\n\n**检查时间：** {{ $json.checkedAt }}\n\n**告警内容：**\n{{ $json.alerts.join('\\n') }}\n\n**当前状态：**\n- CPU: {{ $json.cpuUsage }}%\n- 内存: {{ $json.memUsed }} / {{ $json.memTotal }}\n- 负载: {{ $json.load }}"
+          }
+        }
+      },
+      "name": "发送告警",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [880, -100],
+      "notes": "配置：修改 WEBHOOK_URL 为企业微信/钉钉 webhook 地址"
+    },
+    {
+      "parameters": {},
+      "name": "状态正常",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [880, 100]
+    }
+  ],
+  "connections": {
+    "定时触发": { "main": [[{ "node": "执行巡检命令", "type": "main", "index": 0 }]] },
+    "执行巡检命令": { "main": [[{ "node": "解析数据", "type": "main", "index": 0 }]] },
+    "解析数据": { "main": [[{ "node": "是否异常？", "type": "main", "index": 0 }]] },
+    "是否异常？": {
+      "main": [
+        [{ "node": "发送告警", "type": "main", "index": 0 }],
+        [{ "node": "状态正常", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每小时自动巡检服务器（CPU/内存/磁盘/负载），异常时通过 webhook 发送告警通知。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}
