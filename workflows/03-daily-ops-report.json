@@ -1,0 +1,63 @@
+{
+  "name": "每日运维日报",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 9 * * 1-5" }]
+        }
+      },
+      "name": "工作日早9点",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "echo '===服务器信息===' && hostname && uptime && echo '===CPU===' && top -bn1 | head -5 && echo '===内存===' && free -h && echo '===磁盘===' && df -h / && echo '===最近登录===' && last -5 && echo '===Docker===' && docker ps --format 'table {{.Names}}\t{{.Status}}' 2>/dev/null || echo 'Docker未安装'"
+      },
+      "name": "采集服务器数据",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改为你的服务器 SSH 连接信息"
+    },
+    {
+      "parameters": {
+        "functionCode": "const output = items[0].json.stdout || '';\nconst now = new Date();\nconst dateStr = now.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long' });\n\n// 生成 Markdown 日报\nlet report = `# 📊 运维日报 - ${dateStr}\\n\\n`;\nreport += `## 服务器概览\\n\\n`;\nreport += '```\\n' + output + '\\n```\\n\\n';\nreport += `---\\n生成时间: ${now.toISOString()}\\n`;\n\nreturn [{ json: { report, dateStr } }];"
+      },
+      "name": "生成日报",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "markdown",
+          "markdown": {
+            "content": "={{ $json.report }}"
+          }
+        }
+      },
+      "name": "发送日报",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [660, 0],
+      "notes": "配置：修改 WEBHOOK_URL 为企业微信/钉钉 webhook"
+    }
+  ],
+  "connections": {
+    "工作日早9点": { "main": [[{ "node": "采集服务器数据", "type": "main", "index": 0 }]] },
+    "采集服务器数据": { "main": [[{ "node": "生成日报", "type": "main", "index": 0 }]] },
+    "生成日报": { "main": [[{ "node": "发送日报", "type": "main", "index": 0 }]] }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每个工作日早上9点自动采集服务器数据，生成运维日报并发送到群通知。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}

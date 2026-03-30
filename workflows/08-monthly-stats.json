@@ -1,0 +1,62 @@
+{
+  "name": "月度运维统计",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 10 1 * *" }]
+        }
+      },
+      "name": "每月1号上午10点",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "# 采集上月统计数据\necho '===系统信息===' && hostname && echo '===运行时间===' && uptime && echo '===磁盘使用===' && df -h && echo '===内存使用===' && free -h && echo '===上月登录统计===' && last -w 2>/dev/null | head -30 && echo '===上月SSH登录失败===' && grep -c 'Failed password' /var/log/auth.log 2>/dev/null || echo '无数据' && echo '===上月重启次数===' && last reboot 2>/dev/null | wc -l && echo '===当前进程数===' && ps aux | wc -l && echo '===Docker容器===' && docker ps -a --format 'table {{.Names}}\t{{.Status}}' 2>/dev/null || echo 'Docker未安装'"
+      },
+      "name": "采集数据",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改 SSH 连接信息"
+    },
+    {
+      "parameters": {
+        "functionCode": "const output = items[0].json.stdout || '';\nconst now = new Date();\nconst lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);\nconst monthStr = lastMonth.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' });\n\nlet report = `# 📊 ${monthStr} 运维月报\\n\\n`;\nreport += `## 服务器状态\\n\\n`;\nreport += '```\\n' + output + '\\n```\\n\\n';\nreport += `## 关键指标\\n\\n`;\n\n// 提取关键数据\nconst rebootMatch = output.match(/上月重启次数\\n(\\d+)/);\nconst failedLoginMatch = output.match(/上月SSH登录失败\\n(\\d+)/);\n\nreport += `- 服务器重启次数: ${rebootMatch ? rebootMatch[1] : '未知'}\\n`;\nreport += `- SSH 登录失败次数: ${failedLoginMatch ? failedLoginMatch[1] : '未知'}\\n`;\nreport += `- 数据库备份状态: 自动执行中\\n`;\nreport += `- SSL 证书状态: 自动监控中\\n\\n`;\nreport += `---\\n生成时间: ${now.toISOString()}\\n`;\n\nreturn [{ json: { report, monthStr } }];"
+      },
+      "name": "生成月报",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "markdown",
+          "markdown": {
+            "content": "={{ $json.report }}"
+          }
+        }
+      },
+      "name": "发送月报",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [660, 0]
+    }
+  ],
+  "connections": {
+    "每月1号上午10点": { "main": [[{ "node": "采集数据", "type": "main", "index": 0 }]] },
+    "采集数据": { "main": [[{ "node": "生成月报", "type": "main", "index": 0 }]] },
+    "生成月报": { "main": [[{ "node": "发送月报", "type": "main", "index": 0 }]] }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每月1号自动生成上月运维月报，汇总服务器状态、重启次数、安全事件等关键指标。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}

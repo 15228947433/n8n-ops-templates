@@ -1,0 +1,79 @@
+{
+  "name": "日志异常检测",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "hours", "hoursInterval": 1 }]
+        }
+      },
+      "name": "每小时检查",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "# 检查最近1小时的错误日志\n# 🔧 配置：修改日志路径为你的实际路径\nfor logfile in /var/log/syslog /var/log/messages /var/log/nginx/error.log; do\n  if [ -f \"$logfile\" ]; then\n    echo \"=== $logfile ===\"\n    # 查找最近1小时的 ERROR/FATAL/critical 关键词\n    awk -v cutoff=\"$(date -d '1 hour ago' '+%b %e %H:%M')\" '$0 >= cutoff' \"$logfile\" 2>/dev/null | grep -iE 'error|fatal|critical|panic|oom|killed' | tail -20\n  fi\ndone"
+      },
+      "name": "扫描错误日志",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改日志路径和 SSH 连接信息"
+    },
+    {
+      "parameters": {
+        "functionCode": "const output = items[0].json.stdout || '';\nconst lines = output.split('\\n').filter(l => l.trim());\n\n// 检查是否有错误\nconst hasErrors = lines.some(l => \n  l.toLowerCase().includes('error') || \n  l.toLowerCase().includes('fatal') ||\n  l.toLowerCase().includes('critical') ||\n  l.toLowerCase().includes('panic') ||\n  l.toLowerCase().includes('oom') ||\n  l.toLowerCase().includes('killed')\n);\n\n// 去掉 === 开头的文件路径行，只保留错误行\nconst errorLines = lines.filter(l => !l.startsWith('===') && l.trim());\n\nreturn [{\n  json: {\n    hasErrors,\n    errorCount: errorLines.length,\n    errors: errorLines.slice(0, 10),\n    checkedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "解析结果",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [{ "value1": "={{ $json.hasErrors }}", "value2": true }]
+        }
+      },
+      "name": "有异常？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "text",
+          "text": {
+            "content": "📝 日志异常告警\n检查时间: {{ $json.checkedAt }}\n异常条数: {{ $json.errorCount }}\n最近异常:\n{{ $json.errors.join('\\n') }}"
+          }
+        }
+      },
+      "name": "发送告警",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [880, -100]
+    }
+  ],
+  "connections": {
+    "每小时检查": { "main": [[{ "node": "扫描错误日志", "type": "main", "index": 0 }]] },
+    "扫描错误日志": { "main": [[{ "node": "解析结果", "type": "main", "index": 0 }]] },
+    "解析结果": { "main": [[{ "node": "有异常？", "type": "main", "index": 0 }]] },
+    "有异常？": {
+      "main": [
+        [{ "node": "发送告警", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每小时扫描系统日志，检测 ERROR/FATAL/critical 等异常关键词，发现异常立即告警。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}

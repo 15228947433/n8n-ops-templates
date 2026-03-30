@@ -1,0 +1,95 @@
+{
+  "name": "数据库自动备份",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 2 * * *" }]
+        }
+      },
+      "name": "每天凌晨2点",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "# 🔧 配置：修改数据库连接信息\nDB_USER=\"root\"\nDB_PASS=\"your_password\"\nDB_NAME=\"your_database\"\nBACKUP_DIR=\"/backup/mysql\"\nDATE=$(date +%Y%m%d_%H%M%S)\n\nmkdir -p $BACKUP_DIR\n\n# MySQL 备份\nmysqldump -u$DB_USER -p$DB_PASS $DB_NAME > $BACKUP_DIR/${DB_NAME}_${DATE}.sql 2>&1\n\n# 压缩\ngzip $BACKUP_DIR/${DB_NAME}_${DATE}.sql\n\n# 清理30天前的备份\nfind $BACKUP_DIR -name '*.gz' -mtime +30 -delete\n\n# 输出结果\necho \"备份完成: ${DB_NAME}_${DATE}.sql.gz\"\necho \"文件大小: $(ls -lh $BACKUP_DIR/${DB_NAME}_${DATE}.sql.gz | awk '{print $5}')\"\necho \"备份数量: $(ls $BACKUP_DIR/*.gz 2>/dev/null | wc -l)\"\necho \"磁盘使用: $(du -sh $BACKUP_DIR | awk '{print $1}')\""
+      },
+      "name": "执行数据库备份",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [220, 0],
+      "notes": "配置：修改 DB_USER、DB_PASS、DB_NAME、SSH 连接信息"
+    },
+    {
+      "parameters": {
+        "functionCode": "const output = items[0].json.stdout || '';\nconst success = !output.includes('error') && !output.includes('ERROR') && output.includes('备份完成');\n\nreturn [{\n  json: {\n    success,\n    output,\n    checkedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "解析结果",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [{ "value1": "={{ $json.success }}", "value2": false }]
+        }
+      },
+      "name": "备份失败？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "text",
+          "text": {
+            "content": "❌ 数据库备份失败！\n时间: {{ $json.checkedAt }}\n详情: {{ $json.output }}"
+          }
+        }
+      },
+      "name": "告警",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [880, -100]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.WEBHOOK_URL}}",
+        "method": "POST",
+        "body": {
+          "msgtype": "text",
+          "text": {
+            "content": "✅ 数据库备份完成\n时间: {{ $json.checkedAt }}\n{{ $json.output }}"
+          }
+        }
+      },
+      "name": "通知成功",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [880, 100]
+    }
+  ],
+  "connections": {
+    "每天凌晨2点": { "main": [[{ "node": "执行数据库备份", "type": "main", "index": 0 }]] },
+    "执行数据库备份": { "main": [[{ "node": "解析结果", "type": "main", "index": 0 }]] },
+    "解析结果": { "main": [[{ "node": "备份失败？", "type": "main", "index": 0 }]] },
+    "备份失败？": {
+      "main": [
+        [{ "node": "告警", "type": "main", "index": 0 }],
+        [{ "node": "通知成功", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {},
+  "meta": {
+    "description": "每天凌晨2点自动备份MySQL数据库，压缩存储，自动清理30天前的备份，备份失败立即告警。",
+    "author": "小龙虾🦞",
+    "version": "1.0"
+  }
+}
